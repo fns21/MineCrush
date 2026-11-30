@@ -1,3 +1,6 @@
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -216,6 +219,10 @@ int main(){
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    /* No navegador, "Sair" volta para o portfolio em vez de deixar a tela congelada. */
+    EM_ASM({ window.location.href = './'; });
+#endif
     //destroi e desaloca
     bitmap_destroy(button, background, title, ore);
     disp_destroy(disp);
