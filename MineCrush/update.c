@@ -8,7 +8,20 @@
 #include <allegro5/allegro_audio.h>
 #include <allegro5/allegro_acodec.h>
 #include <allegro5/allegro_image.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+/* No navegador nao existe a caixa de dialogo nativa do Allegro: usa o confirm() do browser. */
+static int confirmar_saida(void){
+    return EM_ASM_INT({
+        return window.confirm("Voc\u00ea tem certeza que deseja sair do jogo?\nVoc\u00ea perder\u00e1 todo o seu progresso!") ? 1 : 0;
+    });
+}
+#else
 #include <allegro5/allegro_native_dialog.h>
+static int confirmar_saida(void){
+    return al_show_native_message_box(NULL, "Sair do Jogo", "Você tem certeza que deseja sair do jogo?", "Você perderá todo o seu progresso!", NULL, ALLEGRO_MESSAGEBOX_YES_NO) == 1;
+}
+#endif
 #include "init.h"
 #include "update.h"
 #include "draw.h"
@@ -282,52 +295,50 @@ void fill_empty_spaces(MATRIX* matrix, int N, int t){
     }
 }
 
+/* Tamanho da sequencia de pecas iguais que passa por (row, col), na horizontal ou na vertical.
+ * O tabuleiro jogavel vai das linhas 1..N-1 e colunas 0..N-2 (linha 0 e a fila de reposicao). */
+static int run_length_at(MATRIX* matrix, int N, int row, int col){
+    int ore = matrix->piece[row][col].ore;
+    if(ore == 0 || ore == 11)
+        return 0;
+    int h = 1, v = 1, k;
+    for(k = col - 1; k >= 0 && matrix->piece[row][k].ore == ore; k--) h++;
+    for(k = col + 1; k <= N - 2 && matrix->piece[row][k].ore == ore; k++) h++;
+    for(k = row - 1; k >= 1 && matrix->piece[k][col].ore == ore; k--) v++;
+    for(k = row + 1; k <= N - 1 && matrix->piece[k][col].ore == ore; k++) v++;
+    return h > v ? h : v;
+}
+
+/* Troca duas pecas, ve se forma uma combinacao de 3+ em alguma delas e desfaz a troca. */
+static int swap_makes_match(MATRIX* matrix, int N, int r1, int c1, int r2, int c2){
+    int a = matrix->piece[r1][c1].ore, b = matrix->piece[r2][c2].ore;
+    if(a == 0 || b == 0 || a == 11 || b == 11)
+        return 0;                      /* vazio ou bedrock nao podem ser trocados */
+    if(a == 12 || b == 12)
+        return 1;                      /* Nether Star: trocar com qualquer minerio e jogada valida */
+    if(a == b)
+        return 0;
+    matrix->piece[r1][c1].ore = b;
+    matrix->piece[r2][c2].ore = a;
+    int ok = run_length_at(matrix, N, r1, c1) >= 3 || run_length_at(matrix, N, r2, c2) >= 3;
+    matrix->piece[r1][c1].ore = a;
+    matrix->piece[r2][c2].ore = b;
+    return ok;
+}
+
+/* Retorna 1 se NAO existe mais nenhuma jogada valida (fim de jogo), 0 caso contrario.
+ * Testa de verdade toda troca entre vizinhos (direita e baixo), sempre dentro do tabuleiro. */
 int end_game(MATRIX* matrix, int N){
-    int row, col, ore;
-    bool has_possible_match = false;
-    
-    // Check horizontal matches
-    for (row = 1; row < N; row++) {
-        for (col = 0; col < N-1; col++) {
-            if(matrix->piece[row][col].ore != 11)
-                ore = matrix->piece[row][col].ore;
-            if (ore == 0 || ore == 11) continue; 
-            
-            if ((matrix->piece[row][col+1].ore == ore || matrix->piece[row][col+2].ore == ore)) {
-                if ((row > 1 && matrix->piece[row-1][col].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (row < N-1 && matrix->piece[row+1][col].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (col > 0 && matrix->piece[row][col-1].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (col < N-3 && matrix->piece[row][col+3].ore == ore && matrix->piece[row][col].ore != 11)) {
-                    has_possible_match = true;
-                }
-            }
-
+    int row, col;
+    for(row = 1; row <= N - 1; row++){
+        for(col = 0; col <= N - 2; col++){
+            if(col + 1 <= N - 2 && swap_makes_match(matrix, N, row, col, row, col + 1))
+                return 0;
+            if(row + 1 <= N - 1 && swap_makes_match(matrix, N, row, col, row + 1, col))
+                return 0;
         }
     }
-    
-    // Check vertical matches
-    for (row = 1; row < N; row++) {
-        for (col = 0; col < N-1; col++) {
-            if(matrix->piece[row][col].ore != 11)
-                ore = matrix->piece[row][col].ore;
-            if (ore == 0 || ore == 11) continue; 
-
-            if ((matrix->piece[row+1][col].ore == ore || matrix->piece[row+2][col].ore == ore)) {
-                if ((row > 1 && matrix->piece[row-1][col].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (row < N-3 && matrix->piece[row+3][col].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (col > 0 && matrix->piece[row][col-1].ore == ore && matrix->piece[row][col].ore != 11) ||
-                    (col < N-1 && matrix->piece[row][col+1].ore == ore && matrix->piece[row][col].ore != 11)) {
-                    has_possible_match = true;
-                 }
-            }
-        }
-    }
-    
-    if (!has_possible_match) {
-        return 1;
-    }
-    
-    return 0;
+    return 1;
 }
 
 
@@ -384,7 +395,8 @@ void jogar_update(ALLEGRO_EVENT event, ALLEGRO_BITMAP* button[], ALLEGRO_BITMAP*
                             al_play_sample(sound[5], 1.0, 0.0, 1.0, ALLEGRO_PLAYMODE_ONCE, NULL);
                             mission_update(missao, type, quant, score);
                         }
-                        if(end_game(matriz, N) == 1)
+                        /* so verifica o fim quando o tabuleiro esta estavel (sem buracos) */
+                        else if(end_game(matriz, N) == 1)
                             *estado = 7;
                         state = COMBINANDO;
                     }
@@ -572,7 +584,7 @@ void jogar_update(ALLEGRO_EVENT event, ALLEGRO_BITMAP* button[], ALLEGRO_BITMAP*
             event.mouse.y >= ALTURA_TELA / 2 - al_get_bitmap_height(button[5]) / 2 + 530 && event.mouse.y <= ALTURA_TELA / 2 + al_get_bitmap_height(button[5]) / 2 + 320){         //aresta y botão Voltar
                 al_play_sample(sound[0], 1.0, 0.0, 1.0, ALLEGRO_PLAYMODE_ONCE, NULL);
                 if(*estado == 1)
-                    if(al_show_native_message_box(NULL, "Sair do Jogo", "Você tem certeza que deseja sair do jogo?", "Você perderá todo o seu progresso!", NULL, ALLEGRO_MESSAGEBOX_YES_NO) == 1)
+                    if(confirmar_saida())
                         *estado = 0;
             }
             if(state == SELECIONANDO){

@@ -11,3 +11,27 @@ Foi implementado usando lógica de ponteiros, estruturas de dados, suor e lágri
 Me orgulho do resultado, espero que gostem :D
 
 Contém alguns bugs.
+
+## Jogue no navegador
+
+https://www.inf.ufpr.br/fns21/minecrush.html
+
+### Versão web (Emscripten)
+
+A pasta `MineCrush/` compila tanto para desktop (`make`) quanto para o navegador (`./build-web.sh`).
+As diferenças da versão web ficam em `#ifdef __EMSCRIPTEN__`, sem mudar o jogo no desktop:
+
+- **Som:** a música usa o player de áudio do navegador (`web_music.h` / `web_music.js`), porque os
+  *audio streams* do Allegro precisam de threads, que um site comum não pode usar. Os efeitos continuam no Allegro.
+  O Allegro precisa ser compilado com suporte a Ogg/Vorbis.
+- **Botão Voltar:** a confirmação usa o `confirm()` do navegador no lugar da caixa de diálogo nativa.
+- **Sair:** volta para o portfólio em vez de deixar a tela congelada.
+- `web/minecrush.html` é a página do jogo (tela ajustável, tela cheia, botão de som) e `web/minecrush-sw.js`
+  guarda os arquivos em cache para a segunda visita abrir na hora.
+
+### Correção do fim de jogo
+
+`end_game` foi reescrita: agora testa de verdade cada troca entre vizinhos dentro do tabuleiro
+(bedrock não se move e interrompe a linha; Nether Star sempre é jogada válida) e só é chamada com o
+tabuleiro estável. Antes ela lia fora dos limites da matriz e podia encerrar o jogo com jogadas
+disponíveis ou deixar o jogador preso sem jogadas.
